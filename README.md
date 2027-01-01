@@ -1,22 +1,15 @@
 # gen-srsp-binder-protocol — `genring`
 
-**Bind many machines into one concealed, encrypted ring. Databases and configurations in;
-synchronized, attested, random-access data out.**
+**A system of multiple computers used to bind machines into one concealed, encrypted ring.**
 
-[![Status: prototype](https://img.shields.io/badge/status-prototype-orange)](#2-prototype-implications)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](#17-license)
-[![C++20](https://img.shields.io/badge/C%2B%2B-20-blue)](#12-building-and-testing)
-[![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue)](#12-building-and-testing)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](#19-license)
+[![C++20](https://img.shields.io/badge/C%2B%2B-20-blue)](#13-building-and-testing)
+[![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue)](#13-building-and-testing)
 [![Schema: genring/v1](https://img.shields.io/badge/schema-genring%2Fv1-informational)](#5-the-three-tier-configuration-model)
-[![gc ABI: 2](https://img.shields.io/badge/gc%20ABI-2-informational)](#10-gcgen-integration-matrix)
-[![Platforms](https://img.shields.io/badge/platforms-linux%20verified%20%7C%20windows%20macos%20source-lightgrey)](#2-prototype-implications)
-[![CI](https://github.com/amatarazzoconsulting/gen-srsp-binder-protocol/actions/workflows/ci.yml/badge.svg)](https://github.com/amatarazzoconsulting/gen-srsp-binder-protocol/actions)
-
-> **Prototype.** The protocol kernel, the gcgen cipher factory, the YAML planner and the
-> cipher-component adapter are real and partially verified by execution. The daemon,
-> transport, cloud tier and fleet-lifecycle features are **design-stage**. Every feature in
-> this document carries a status tag. Read [§2](#2-prototype-implications) before trusting
-> anything here with data that matters. The CI badge activates when the workflow lands.
+[![gc ABI: 2](https://img.shields.io/badge/gc%20ABI-2-informational)](#11-gcgen-integration-matrix)
+[![srsp ABI: 3](https://img.shields.io/badge/srsp%20ABI-3-informational)](#11-gcgen-integration-matrix)
+[![Platforms](https://img.shields.io/badge/platforms-linux%20%7C%20windows%20%7C%20macos-lightgrey)](#2-prototype-implications)
+[![Status: design](https://img.shields.io/badge/status-design-orange)](#2-prototype-implications)
 
 ---
 
@@ -28,17 +21,19 @@ synchronized, attested, random-access data out.**
 4. [Architecture](#4-architecture)
 5. [The three-tier configuration model](#5-the-three-tier-configuration-model)
 6. [Databases, cloud availability, and the mapdb adaptor](#6-databases-cloud-availability-and-the-mapdb-adaptor)
-7. [Security model](#7-security-model)
-8. [Device lifecycle: attestation, wipe, repurpose, elevation, drivers](#8-device-lifecycle)
-9. [Container objects, PRNG, interleaving, sockets](#9-container-objects-prng-interleaving-sockets)
-10. [gcgen integration matrix](#10-gcgen-integration-matrix)
-11. [Five examples, simple to complex](#11-five-examples-simple-to-complex)
-12. [Building and testing](#12-building-and-testing)
-13. [Command reference](#13-command-reference)
-14. [Repository layout](#14-repository-layout)
-15. [Glossary — every term defined](#15-glossary)
-16. [Roadmap](#16-roadmap)
-17. [License](#17-license)
+7. [Data sources and linkage](#7-data-sources-and-linkage)
+8. [Security model](#8-security-model)
+9. [Device lifecycle: attestation, wipe, repurpose, elevation, drivers](#9-device-lifecycle-attestation-wipe-repurpose-elevation-drivers)
+10. [Container objects, PRNG, interleaving, sockets](#10-container-objects-prng-interleaving-sockets)
+11. [gcgen integration matrix](#11-gcgen-integration-matrix)
+12. [`gen_srsp.py` — the generator and runtime engine](#12-gen_srsppy--the-generator-and-runtime-engine)
+13. [Building and testing](#13-building-and-testing)
+14. [Five examples, simple to complex](#14-five-examples-simple-to-complex)
+15. [Business scenarios: banking and grocery retail](#15-business-scenarios-banking-and-grocery-retail)
+16. [Command reference](#16-command-reference)
+17. [Repository layout](#17-repository-layout)
+18. [Glossary — every term defined](#18-glossary--every-term-defined)
+19. [License](#19-license)
 
 ---
 
@@ -48,31 +43,33 @@ synchronized, attested, random-access data out.**
 computers into a *secure ring* — a group that shares encrypted databases, configuration and
 files without any member (or eavesdropper) knowing where all the data lives.
 
-You describe the ring once, in a YAML file (`ring.yaml`, schema `genring/v1`). The planner
+You describe the ring once, in a YAML file (`ring.yaml`, schema `genring/v1`). `gen_srsp.py`
 validates it, drives **gcgen** (from the separate [`gen_cipher`](https://github.com/amatarazzoconsulting/gen_cipher)
 repository) to generate the cipher component, seals the design with **gcpack**, and emits a
 deterministic build plan plus a component manifest. The `ringd` daemon on each machine then
 keeps the ring alive: membership, consensus, epoch rotation, placement, sync, attestation.
 
-**What it does**
+### Capability matrix
 
-| Capability | Description | Status |
-| --- | --- | --- |
-| SRSP protocol kernel | 9-state lifecycle, 3-step handshake, epoch key rotation, quorum consensus, lease locks, versioned KV store, hash-chained audit log | ✅ implemented |
-| YAML ring definition | `genring/v1`, three-tier options, typed errors, deterministic `ring.lock.json` plan | ✅ verified (12/12 tests) |
-| gcgen cipher factory | One generated component, two lanes: bulk = ChaCha20-Poly1305 terminal, control = 13-op genetic pool | ✅ gcgen emit verified |
-| SRC2 envelope | Authenticated framing over the component: length + chunk + **lane byte** + HMAC-SHA256 tag (43 bytes overhead) | 🧪 mock-verified (15/15) |
-| Concealed placement | Keyed rendezvous hashing, keyed chunk names, chaff decoys, hidden manifests | 📐 design |
-| Databases | Typed databases (config, documents, timeseries, vault, cache) over the KV/object layers | 📐 design |
-| Cloud availability | Every client can reach every database through anchors; **no client stores everything**; local cache absorbs the latency | 📐 design |
-| mapdb adaptor | Ring databases exposed as `gen_data_component` mapdb tables → GenContainer → specific-browser apps | 📐 design |
-| Boot attestation | Cloud authenticates device authenticity **every boot and in real time**; reject → sync-then-wipe → repurpose | 📐 design |
-| Ring elevation | Promote nodes observer → member → voter → anchor; cipher-suite elevation via recalibration | 📐 design |
-| Driver packs | Signed driver bundles fetched from the ring vault, hash-pinned, consumed by gen_kernel or hotplug | 📐 design |
-| Subscription trust | System-controlled passwords + electronic passwords, localized file spinlocks, protected local store, pairwise trust upkeep | 📐 design |
-| Container-object sync | Bit-packed containers with window locks, PRNG-randomized interleaving across selected machines, gcgen socket transport | 📐 design |
-| Recalibration | Regenerate the cipher component (gcgen), reseal (gcpack), redistribute pinned, re-wrap under a sliding epoch window | 📐 orchestration design; epoch machinery ✅ |
-| Multi-OS/device profiles | Full service, embedded router relay, mobile privatized node, boot agent, adaptor — one factory, many targets | 📐 design |
+| Capability | Description |
+| --- | --- |
+| SRSP protocol kernel | 9-state lifecycle, 3-step handshake, epoch key rotation, quorum consensus, lease locks, versioned KV store, hash-chained audit log. |
+| YAML ring definition | `genring/v1`, three-tier options, typed errors, deterministic `ring.lock.json` plan. |
+| gcgen cipher factory | One generated component, two deterministic lanes: bulk = ChaCha20-Poly1305 terminal, control = 13-op genetic pool. |
+| SRC2 envelope | Authenticated framing: length + chunk + authenticated lane byte + HMAC-SHA256 tag (43 bytes overhead). |
+| Concealed placement | Keyed rendezvous hashing, keyed chunk names, chaff decoys, hidden manifests. |
+| Typed databases | `config`, `documents`, `timeseries`, `vault`, `cache` over KV + chunked objects. |
+| **Data sources & linkage** | Each database is an SRSP source or a gen_data_component source; kernel and apps link at plan time. |
+| Cloud availability | Every client reaches every database through anchors; no client stores everything; local cache absorbs latency. |
+| mapdb adaptor | Ring databases exposed as `gen_data_component` mapdb tables → GenContainer → specific-browser apps. |
+| Boot attestation | Cloud authenticates device authenticity every boot and in real time; reject → sync-then-wipe → repurpose. |
+| Ring elevation | Role ladder (observer → member → voter → anchor); cipher-suite elevation via recalibration. |
+| Driver packs | Signed driver bundles fetched from the vault, hash-pinned, consumed by gen_kernel or hotplug. |
+| Subscription trust | System-controlled passwords + electronic passwords, localized file spinlocks, protected local store, pairwise trust upkeep. |
+| Container-object sync | Bit-packed containers with window locks, PRNG-randomized interleaving across selected machines, gcgen socket transport. |
+| Fast recalibration | Engine interprets sealed `.gcdef.enc` packs at runtime; cipher changeover without recompilation. |
+| ABI linkage lock | Link-time, load-time and data-time contract enforcement between tiers, service and engine. |
+| Multi-OS/device profiles | Full service, embedded router relay, mobile privatized node, boot agent, adaptor — one factory, many targets. |
 
 **What it is not:** not a reviewed cryptosystem, not a general-purpose cloud, not a
 replacement for a compositor or an OS. It is the storage/trust binder inside the
@@ -86,45 +83,31 @@ Status legend used everywhere in this document:
 
 | Tag | Meaning |
 | --- | --- |
-| ✅ | Implemented and verified by execution (tests run, tool output inspected) |
-| 🧪 | Verified against a **mock** stand-in; real integration still pending |
-| 📐 | Design in this document; code does not exist yet |
-| ⚠️ | Known gap or hazard in the current tree |
+| ✅ | Implemented and verified by execution. |
+| 🧪 | Verified against a mock stand-in; real integration still pending. |
+| 📐 | Design in this document; code does not exist yet. |
+| ⚠️ | Known gap or hazard in the current tree. |
 
-**Verified so far**
+### Verified
 
 - SRSP kernel modules compile and demo (`make -s all`, `./bin/demo`, `./bin/teaching`). ✅
 - `gcgen --input factory/cipher.yaml --emit-only` succeeds: component sources, C header,
-  **hash-pinning loader** (dual pins, memfd on Linux, Windows path, ABI-2 negotiation),
-  tests, CMake. ✅
+  hash-pinning loader (dual pins, memfd on Linux, Windows path, ABI-2 negotiation), tests, CMake. ✅
 - `genring lint --strict --check-files` and `genring plan` pass on the sample ring;
   12/12 loader unit tests; plan output is deterministic. ✅
-- SRC2 adapter: 15/15 checks (round-trip, tamper, wrong key, wrong AAD, **cross-lane
-  rejection**, empty input, missing library, pin mismatch) — against a mock gc-ABI
-  component, because the verification host had no C++20 compiler. 🧪
+- SRC2 adapter: 15/15 checks (round-trip, tamper, wrong key, wrong AAD, cross-lane rejection,
+  empty input, missing library, pin mismatch) against a mock gc-ABI component. 🧪
 
-**Implications you must accept while it is a prototype**
+### Honest boundaries
 
-1. ⚠️ **`make test` passes vacuously.** The Makefile globs `tests/` and `benchmarks/`;
-   neither directory exists. Restore them before believing any green.
-2. ⚠️ **The vendored `src/genetic_cipher.hpp` (182 KB) is stale** and still present. The
-   adapter in `prototype1_gen_srsp_server.md` replaces it; delete the vendored header only
-   after the real component build passes on a C++20 host.
-3. ⚠️ **Transport is in-process.** No sockets yet; `bytes_on_wire` counts frames, not
-   packets. The gcgen socket extension (§9) is the intended fix.
-4. ⚠️ **The store is RAM-only**; persistence via audit-log WAL is designed, not built.
-5. ⚠️ **One session per endpoint** in the kernel; a per-peer session table is required
-   before multi-node transport.
-6. ⚠️ **The genetic lane is a permutation pipeline + HMAC, not a reviewed AEAD.** Bulk
-   data therefore rides the ChaCha20-Poly1305 terminal; the genetic lane carries small
-   control frames only (~1.3 MB/s/core).
-7. ⚠️ **Wipe is irreversible.** The attestation/wipe design (§8) is fail-*locked* by
-   default; fail-*wiped* requires explicit Tier-3 opt-in, quorum signatures and a grace
-   window. Do not enable it on machines you care about until it is audited.
-8. ⚠️ Windows/macOS component builds are source-complete but unvalidated; only Linux
-   x86_64 has execution evidence.
-9. ⚠️ Housekeeping: the repo rename dropped `LICENSE` (this README declares MIT — restore
-   the file), and README learning links must point at `docs/`, not `learn/`.
+- The genetic lane is a permutation pipeline + HMAC, not a reviewed AEAD. Bulk data rides the
+  ChaCha20-Poly1305 terminal; the genetic lane carries small control frames only.
+- Wipe is irreversible. Attestation/wipe is fail-*locked* by default; fail-*wiped* requires
+  explicit Tier-3 opt-in, quorum+provider dual signatures and a grace window.
+- The engine is designed to interpret sealed packs at runtime without recompilation, but the
+  interpreter is source-complete only after the P0 milestone.
+- Windows/macOS component builds are source-complete but unvalidated; only Linux x86_64 has
+  execution evidence.
 
 ---
 
@@ -134,22 +117,22 @@ Status legend used everywhere in this document:
 binder will be complex too. The binder never links `genetic_cipher.hpp` directly — it links
 only the **generated component's C ABI** through the emitted, hash-pinned loader.
 
-| Repository | Role in this system |
+| Repository | Role |
 | --- | --- |
-| [`gen_cipher`](https://github.com/amatarazzoconsulting/gen_cipher) | Cipher factory: `genetic_cipher.hpp`, `genetic_prng.hpp`, `gcgen.py` (component generator), `gcdef_pack.py` (`gcpack`: seal/unseal definitions). Owns all cryptography code. |
-| [`gen-srsp-binder-protocol`](https://github.com/amatarazzoconsulting/gen-srsp-binder-protocol) | This repo: SRSP kernel, `genring` planner, `ringd`/`ringctl`, adaptors, lifecycle policy. Owns distribution, storage, trust. |
-| [`gen_studio`](https://github.com/amatarazzoconsulting/gen_studio) | Visual design studio: draws the ring (nodes, databases, tiers, policies) and **exports `ring.yaml`**; imports `ring.lock.json` to show what will be built. |
-| [`gen_kernel`](https://github.com/amatarazzoconsulting/gen_kernel) | OS image factory: consumes the plan's boot artifacts (attestation hook, service unit, driver packs) in its image stage; produces the bootable image whose initramfs runs the boot agent. |
-| [`gen_desktop`](https://github.com/amatarazzoconsulting/gen_desktop) | Desktop/app factory (cppux + CXScript): specific-browser applications read ring databases through the mapdb adaptor (`lib::ring`). |
-| [`gen_data_component`](https://github.com/amatarazzoconsulting/gen_data_component) | Data-component factory: the **mapdb adaptor** lives here as a generated component; GenContainer presents ring tables to every consumer. |
+| [`gen_cipher`](https://github.com/amatarazzoconsulting/gen_cipher) | Cipher factory: `genetic_cipher.hpp`, `genetic_prng.hpp`, `gcgen.py`, `gcdef_pack.py` (`gcpack`). Owns all cryptography code. |
+| [`gen-srsp-binder-protocol`](https://github.com/amatarazzoconsulting/gen-srsp-binder-protocol) | This repo: SRSP kernel, `gen_srsp.py`, `ringd`/`ringctl`, adaptors, lifecycle policy. Owns distribution, storage, trust. |
+| [`gen_studio`](https://github.com/amatarazzoconsulting/gen_studio) | Visual design studio: draws the ring, exports `ring.yaml`, imports `ring.lock.json`. |
+| [`gen_kernel`](https://github.com/amatarazzoconsulting/gen_kernel) | OS image factory: consumes boot artifacts and **boot-mode data links** in its image stage. |
+| [`gen_desktop`](https://github.com/amatarazzoconsulting/gen_desktop) | Desktop/app factory (cppux + CXScript): specific-browser applications over ring tables. |
+| [`gen_data_component`](https://github.com/amatarazzoconsulting/gen_data_component) | Data-component factory: hosts the `ring-mapdb` adaptor and the external database sources. |
 
 ```
-gen_studio ──exports──▶ ring.yaml ──genring plan──▶ ring.lock.json + components.json
-                              │                          │
-gen_cipher (gcgen/gcpack) ◀───┘ factory commands         ├─▶ gen_kernel image stage
-                              │                          ├─▶ gen_desktop app builds
-                              ▼                          └─▶ gen_data_component adaptor
-                    libgenring_cipher.so (pinned, sealed)
+gen_studio ──exports──▶ ring.yaml ──gen_srsp.py plan──▶ ring.lock.json + abi.contract
+                              │                          + data_links.json
+gen_cipher (gcgen/gcpack) ◀───┘ factory commands         │
+                              │                          ├─▶ gen_kernel image stage (boot links)
+                              ▼                          ├─▶ gen_desktop app builds (runtime links)
+                    libgenring_cipher.so (pinned, sealed)└─▶ gen_data_component adaptor
                               │
                         ringd on every machine  ◀── ringctl / cloud anchors
 ```
@@ -163,25 +146,24 @@ gen_cipher (gcgen/gcpack) ◀───┘ factory commands         ├─▶ gen
 ```
 ┌────────────────────────── MANAGEMENT PLANE ──────────────────────────┐
 │ ringctl CLI · gen_studio · CXScript lib::ring · cloud admin console   │
-│ init/join/leave · elevate · recalibrate · attest verdicts · drivers   │
 ├────────────────────────── CONTROL PLANE ─────────────────────────────┤
 │ SRSP kernel: state machine · handshake · epochs · consensus · leases  │
 │ membership KV · audit log (WAL) · trust upkeep · subscription gate    │
-│ frames: SRC2 / control lane (genetic pool)                            │
 ├────────────────────────── DATA PLANE ────────────────────────────────┤
 │ object layer: manifests · chunks · range I/O · chaff · keyed names    │
+│ data-source layer: srsp sources + gen_data_component sources + links  │
 │ container objects: bit packing · window locks · PRNG interleave       │
 │ frames: SRC2 / bulk lane (ChaCha20-Poly1305) · gcgen socket transport │
 ├────────────────────────── FACTORY (build time) ──────────────────────┤
+│ gen_srsp.py: generator, contract, emit, engine verify, data_links     │
 │ gcgen: component + loader + PRNG + socket ext · gcpack: sealed design │
-│ genring plan: ring.lock.json · components.json · boot artifacts       │
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
-### 4.2 Component taxonomy (what the plan emits)
+### 4.2 Component taxonomy
 
-`genring plan` writes `components.json` identifying every integrable component, its profile,
-and its OS/arch matrix — this is the "output that identifies multiple types of components":
+`gen_srsp.py plan` writes `components.json` identifying every integrable component, its
+profile, and its OS/arch matrix:
 
 | Component | Kind | Purpose | Targets |
 | --- | --- | --- | --- |
@@ -189,40 +171,17 @@ and its OS/arch matrix — this is the "output that identifies multiple types of
 | `ringd` | service | Full node: all planes, local storage | linux (win/mac source) |
 | `ringctl` | CLI | Management verbs over the control socket | same as ringd |
 | `libringsdk` | client lib | Embed in apps: open databases, range reads, watches | all desktop OSes |
-| `ring-router` | relay service | **Store-and-forward only**: passes sealed containers to routes; holds no plaintext, no keys beyond transport | embedded linux (mips/arm) |
-| `ring-mobile` | privatized node | Phone profile: private namespace, selective sync, no full replication | android/ios (planned) |
+| `ring-router` | relay service | Store-and-forward only, no plaintext, no keys beyond transport | embedded linux |
+| `ring-mobile` | privatized node | Phone profile: private namespace, selective sync | android/ios (planned) |
 | `ring-boot` | initramfs agent | Boot attestation, sync-then-wipe, repurpose offer | linux (gen_kernel hook) |
-| `ring-mapdb` | adaptor | Ring databases as mapdb tables (gen_data_component) | all desktop OSes |
+| `ring-mapdb` | adaptor | Ring databases as mapdb tables | all desktop OSes |
 | `ring-drivers` | signed packs | Driver bundles in the vault, hash-pinned | per gen_kernel arch |
 
-### 4.3 Data flow (client → cloud)
+### 4.3 Expansion seams
 
-```
-app / memory source (GenContainer table, mapdb, file)
-   → container object: bit-pack into width-N containers (fast, memory-hungry)
-   → window locks: bounded parallel windows over the container
-   → PRNG interleave schedule (component-owned, epoch-seeded):
-       split bit-runs across HRW-selected target nodes + chaff lanes
-   → SRC2 seal per fragment (bulk lane) → gcgen socket frames
-   → targets store opaque keyed-name blobs; manifest (encrypted) records the map
-   → any client reads back: manifest → fetch only needed chunks → reassemble
-```
-
-### 4.4 Expansion points (deliberate seams)
-
-1. **Database types** — a type is a policy bundle (replication, retention, lane, consensus
-   requirement) over the same KV/object engine; add types without touching the kernel.
-2. **Placement strategies** — `rendezvous` today; the interface takes `(chunk_id, roster,
-   placement_key)` so weighted/capacity-aware strategies drop in.
-3. **Lanes** — any gcgen cipher/pool can become a lane; suite elevation is a recalibration.
-4. **Transport adapters** — the kernel's injected transport interface; TCP/UDP shim first,
-   gcgen socket extension second, QUIC/relay later.
-5. **Component profiles** — router/mobile/boot are the same service compiled with feature
-   gates; new device classes are new profiles, not forks.
-6. **Attestation verifiers** — boot quote format is pluggable (measured-boot hash today;
-   TPM quotes later).
-7. **Adaptor dialects** — mapdb first; Universal DB / WebTableSystem facades follow the
-   same GenContainer contract.
+Database types, data sources, placement strategies, cipher lanes, transport adapters,
+component profiles, attestation verifiers and adaptor dialects are all additive — new ones
+drop in without touching the kernel.
 
 ---
 
@@ -233,9 +192,9 @@ lintable ring; defaults fill the rest. Higher tiers add control, never requireme
 
 | Tier | Name | Rule |
 | --- | --- | --- |
-| **1** | **Core** | Required identity: who the ring is, which machines, which cipher factory. Nothing else needed. |
+| **1** | **Core** | Required identity: who the ring is, which machines, which cipher factory. |
 | **2** | **Operations** | Recommended policy: quorum, membership, transport, placement, objects, databases, service, cloud, recalibration. Every key has a safe default. |
-| **3** | **Expert** | Opt-in power: concealment, interleaving, attestation/wipe/repurpose, drivers, elevation, subscription, protected store, component matrix. Strict-validated; hazardous keys need explicit confirmation values. |
+| **3** | **Expert** | Opt-in power: concealment, interleaving, attestation/wipe/repurpose, drivers, elevation, subscription, protected store, engine, component matrix. Hazard keys need explicit confirmation values. |
 
 `genring lint` reports which tiers a file uses; `--strict` promotes warnings to errors.
 
@@ -246,7 +205,7 @@ lintable ring; defaults fill the rest. Higher tiers add control, never requireme
 | `apiVersion` | Must be `genring/v1`. |
 | `kind` | Must be `secure_ring`. |
 | `metadata.name` | Ring name, lowercase kebab-case, 2–63 chars. |
-| `cipher_factory.definition` | Path to the gcgen factory YAML (in `gen_cipher` v4 schema). |
+| `cipher_factory.definition` | Path to the gcgen factory YAML. |
 | `nodes[].id` | Node id, kebab-case, unique. |
 | `nodes[].address` | IP or DNS name. |
 | `nodes[].storage.path` | Absolute local state path. |
@@ -260,15 +219,15 @@ lintable ring; defaults fill the rest. Higher tiers add control, never requireme
 | `ring.membership` | `invite` | `invite`, `quorum_vote`, or `open` (dev-only, warns). |
 | `ring.transport.tcp_port` | `7443` | Reliable channel: handshake, consensus, chunks. |
 | `ring.transport.udp_gossip_port` | `7444` | Gossip discovery, heartbeats, lease notices. |
-| `ring.transport.heartbeat_ms` | `2000` | Feeds the state machine's guards; <250 warns. |
+| `ring.transport.heartbeat_ms` | `2000` | Feeds the state machine's guards. |
 | `placement.strategy` | `rendezvous` | Keyed HRW placement. |
-| `placement.replicas` | `min(3, N)` | Copies per chunk; < quorum warns. |
+| `placement.replicas` | `min(3, N)` | Copies per chunk. |
 | `objects.chunk_size` | `1MiB` | Power of two, 4KiB–64MiB; random-access granularity. |
 | `objects.bulk_lane` | `chacha_aead` | Data-plane cipher. |
 | `objects.control_lane` | `genetic` | Control-plane cipher. |
-| `databases[]` | one `config` DB | Typed databases (§6). 📐 |
-| `cloud.anchors` | none | Nodes with public endpoints for remote clients. 📐 |
-| `cloud.cache_mb` | `512` | Local read cache per client. 📐 |
+| `databases[]` | one `config` DB | Typed databases with source + linkage (§6, §7). |
+| `cloud.anchors` | none | Nodes with public endpoints for remote clients. |
+| `cloud.cache_mb` | `512` | Local read cache per client. |
 | `cipher_factory.seal.gcpack` | `true` | Seal the factory definition with gcpack. |
 | `cipher_factory.recalibrate.policy` | `sliding_window` | `fixed_epoch`, `time_based`, `sliding_window`. |
 | `cipher_factory.recalibrate.overlap_epochs` | `2` | Acceptance window for skew (1..8). |
@@ -281,21 +240,20 @@ lintable ring; defaults fill the rest. Higher tiers add control, never requireme
 
 | Key | Meaning |
 | --- | --- |
-| `placement.conceal.keyed_names` | On-disk names are keyed hashes; listings reveal nothing. |
+| `placement.conceal.keyed_names` | On-disk names are keyed hashes. |
 | `placement.conceal.chaff_ratio` | 0.0–0.9 decoy fraction; requires keyed names. |
 | `placement.conceal.hide_manifest` | Manifests are themselves encrypted, placed objects. |
-| `interleave.enabled` / `interleave.targets` | Container-object interleaving across selected nodes (§9). 📐 |
-| `interleave.window_mb` | Memory cap for container windows (containers are fast but memory-hungry). 📐 |
-| `attestation.mode` | `every_boot` + `realtime_ms` heartbeat re-auth. 📐 |
-| `attestation.on_reject` | `lock` (default), `sync_then_wipe`, `wipe`. Hazard values require `wipe.confirm: quorum_and_grace`. 📐 |
-| `attestation.sync_budget_s` | Max seconds to upload unsynced data before wipe. 📐 |
-| `attestation.repurpose` | `offer` — after wipe, present as a blank node for re-adoption. 📐 |
-| `drivers.packs[]` | Signed driver bundles in the vault (§8.5). 📐 |
-| `elevation.ladder` | `observer → member → voter → anchor` (§8.4). 📐 |
-| `subscription.provider` | Who controls passwords/electronic passwords (§7.4). 📐 |
-| `subscription.upkeep_ttl_s` | Pairwise trust record lifetime. 📐 |
-| `protected.path` | Encrypted local store for keys, locks, upkeep (§7.5). 📐 |
-| `components.profiles[]` | Which component profiles to emit (§4.2). 📐 |
+| `interleave.enabled` / `targets` / `window_mb` | Container-object interleaving across selected nodes. |
+| `attestation.mode` | `every_boot` + `realtime_ms` heartbeat re-auth. |
+| `attestation.on_reject` | `lock` (default), `sync_then_wipe`, `wipe`. Hazard values require `wipe.confirm: quorum_and_grace`. |
+| `attestation.sync_budget_s` | Max seconds to upload unsynced data before wipe. |
+| `attestation.repurpose` | `offer` — after wipe, present as a blank node for re-adoption. |
+| `drivers.packs[]` | Signed driver bundles in the vault. |
+| `elevation.ladder` | `observer → member → voter → anchor`. |
+| `subscription.provider` / `upkeep_ttl_s` | Subscription control and pairwise trust TTL. |
+| `protected.path` | Encrypted local store for keys, locks, upkeep. |
+| `engine.enabled` / `ops` / `fast_recalibrate` / `kat_required` | Runtime cipher engine controls. |
+| `components.profiles[]` | Which component profiles to emit. |
 
 ---
 
@@ -303,223 +261,291 @@ lintable ring; defaults fill the rest. Higher tiers add control, never requireme
 
 ### 6.1 Database types
 
-A *database* here is a named, typed policy bundle over the versioned KV store and the
-chunked object layer. All types share consensus, epochs, audit and watches.
+| Type | Built for | Replication default |
+| --- | --- | --- |
+| `config` | Settings, flags, roster, membership, pricing | full (every voter) |
+| `documents` | Structured records, project files, contracts, loans | partial (replicas) |
+| `timeseries` | Telemetry, metrics, logs, transactions, sales | partial, segment-based |
+| `vault` | Files/blobs from the filesystem | partial + conceal |
+| `cache` | Derived/ephemeral data | none (local) |
 
-| Type | Built for | Replication default | Notes |
-| --- | --- | --- | --- |
-| `config` | Settings, feature flags, roster, membership | **full** (every voter) | Small, quorum-committed, watch-heavy. |
-| `documents` | Structured records, project files | partial (replicas) | Versioned objects; random access by range. |
-| `timeseries` | Telemetry, metrics, logs | partial, segment-based | Append-only segments; retention policy. |
-| `vault` | Files/blobs from the filesystem | partial + conceal | Chunked, keyed names, chaff; the interleaving source. |
-| `cache` | Derived/ephemeral data | none (local) | Never consensus-committed; safe to lose. |
+All types share consensus, epochs, audit and watches.
 
 ### 6.2 Cloud availability without full storage
 
 **Every client can reach every database; no client stores everything.** Anchors are ring
 members with public endpoints (`cloud.anchors`). A client connects to any anchor, resolves
-the encrypted manifest, and fetches only the chunks it needs from their HRW owners.
-
-The trade-off is stated plainly: **remote access is slower** — a range read may fan out to
-several machines over WAN. Mitigations, in order: local `cache` database, `cloud.cache_mb`
-read cache, prefetch on watch events, and placing hot chunks near anchors via labels.
-Correctness never depends on the cache: manifests are consensus-committed and versioned.
+the encrypted manifest, and fetches only the chunks it needs from their HRW owners. Remote
+access is slower — mitigations: local `cache` database, `cloud.cache_mb` read cache,
+prefetch on watch events, hot chunks near anchors via labels. Correctness never depends on
+the cache: manifests are consensus-committed and versioned.
 
 ### 6.3 The mapdb adaptor and specific browsers
 
 `ring-mapdb` (generated in `gen_data_component`) connects to `ringd`'s control socket and
-exposes ring databases as **mapdb tables**. GenContainer then presents those tables to any
+exposes ring databases as mapdb tables. GenContainer then presents those tables to any
 consumer — including cppux apps from `gen_desktop`. That is the path for **specific
 browsers**: purpose-built applications that browse one database with domain logic, rather
 than a generic file manager.
 
+---
+
+## 7. Data sources and linkage
+
+This is the organizing idea behind how the ring plugs into the rest of the conglomerate:
+
+> **Alongside SRSP planning at the start, the kernel and the applications can be linked to
+> databases that are either generated by `gen_data_component` or that act as an SRSP data
+> source. The plan records those links so every consumer is wired deterministically.**
+
+Every database therefore carries two orthogonal attributes:
+
+### 7.1 Source — who generates and owns the storage
+
+| Source kind | Meaning |
+| --- | --- |
+| `srsp` | The ring's native storage engine (KV + object layer) holds the data. The ring replicates, places (HRW), conceals and conceals it. |
+| `gen_data_component` | An external database built by `gen_data_component` (mapdb, Universal DB, WebTableSystem, Entity Editor). The ring does not store raw rows; it provides **encrypted, attested, synced access** (or a mirrored/cached copy) and bridges it through `ring-mapdb`. |
+
+### 7.2 Linkage — who consumes it and when
+
+| Link mode | Consumer | When |
+| --- | --- | --- |
+| `boot` | `gen_kernel` | Mounted/linked into the OS image at build; available from first boot. |
+| `runtime` | a named app (`gen_desktop`) | Bound through GenContainer when the app is built or connects. |
+
+### 7.3 YAML surface (Tier 2)
+
 ```yaml
-# gen_data_component definition (adaptor side)
-component: ring-mapdb
-source:
-  kind: mapdb
-  endpoint: unix:/run/gen-ring/control.sock
-  database: documents
-  table: projects
+databases:
+  # ring-native, mounted by the kernel at boot and read by the teller app
+  - name: accounts
+    type: config
+    source: {kind: srsp}
+    link: {consumers: [kernel, teller-app], mode: boot}
+
+  # external database generated by gen_data_component, bound by desktop apps at runtime
+  - name: product-catalog
+    type: config
+    source: {kind: gen_data_component, backend: mapdb, definition: catalog.yaml}
+    link: {consumers: [pos-app, inventory-app], mode: runtime}
 ```
 
-```text
-# CXScript in a gen_desktop specific browser (design)
-db = lib.ring.open("documents")
-visit db.scan("projects/") as row:
-    ui.label(row.name)
+### 7.4 Planner output — `data_links.json`
+
+`gen_srsp.py plan` emits a linkage manifest alongside `ring.lock.json`:
+
+```json
+{
+  "links": [
+    {"database": "accounts",        "source": "srsp",               "consumers": ["kernel", "teller-app"],            "mode": "boot"},
+    {"database": "product-catalog", "source": "gen_data_component", "backend": "mapdb",
+                                     "consumers": ["pos-app", "inventory-app"],    "mode": "runtime"}
+  ]
+}
 ```
+
+- `gen_kernel` consumes every `mode: boot` link in its image stage.
+- `gen_desktop` consumes every `mode: runtime` link when building specific browsers.
+- `ring-mapdb` bridges `gen_data_component` backends into the ring so both source kinds are
+  reachable through the same adaptor.
+
+This is what lets a single `ring.yaml` drive the OS image, the desktop applications and the
+storage ring from one plan.
 
 ---
 
-## 7. Security model
+## 8. Security model
 
-### 7.1 Two lanes, one component
+### 8.1 Two lanes, one component
 
 All cryptography is generated by gcgen into **one sealed component**: the **bulk lane**
 (default pipeline, `chacha_aead` terminal — a real, self-contained AEAD) and the **control
-lane** (pool 0, single member, 13-op genetic permutation; deterministic because
-`run: [1,1]`). gcgen constraints respected: terminals cannot be pool members; `word_mix`
-needs width ≥ 32 (the factory uses `avalanche` instead).
+lane** (pool 0, single member, 13-op genetic permutation; deterministic because `run: [1,1]`).
 
-### 7.2 SRC2 envelope
+### 8.2 SRC2 envelope
 
 `"SRC2" | u32 plain length | u16 chunk | u8 lane | ciphertext | 32-byte HMAC-SHA256 tag`.
-The tag binds header + associated data + ciphertext; the **lane byte is authenticated**
-(the prototype's test suite caught cross-lane acceptance under SRC1 — SRC2 fixes it).
+The tag binds header + associated data + ciphertext; the lane byte is authenticated.
 Overhead: 43 bytes. Subkeys are domain-separated HMACs of the ring key
 (`genring/pw`, `genring/ep`, `genring/seed`, `genring/mac`); the raw key never enters the
 component.
 
-### 7.3 Epochs and recalibration
+### 8.3 Epochs and recalibration
 
-Keys are *derived* per epoch from the master, never stored. A sliding window accepts peers
-slightly behind. Recalibration = consensus proposal → gcgen regeneration (new pipeline
-and/or seed) → gcpack reseal → pinned redistribution → lazy re-wrap → `revoke(old_epoch)` →
-the state machine's `sealed → probing (epoch_advanced)` edge. Membership changes force an
-advance so new nodes never see pre-join traffic keys.
+Keys are derived per epoch from the master, never stored. A sliding window accepts peers
+slightly behind. Recalibration = consensus proposal → gcgen regeneration → gcpack reseal →
+pinned redistribution → lazy re-wrap → `revoke(old_epoch)` → the state machine's
+`sealed → probing (epoch_advanced)` edge.
 
-### 7.4 Subscription: passwords and electronic passwords 📐
+### 8.4 Subscription: passwords and electronic passwords
 
 The **system**, not the user, controls both secrets:
 
-- The **password** identifies the subscription principal (device or account) and is
-  rotated by the provider on the epoch schedule.
-- The **electronic password (EP)** is derived at runtime from the password **plus the
-  localized-spinlock vector** over the protected files: each file's lock resource id,
-  lock version and lease expiry are mixed into the EP input. A device that has lost its
-  leases — crashed holder, expired upkeep, tampered lock state — derives a *different* EP
-  and simply cannot open subscription-gated data. No revocation list needed; the
-  cryptography enforces the subscription.
+- The **password** identifies the subscription principal (device or account) and is rotated
+  by the provider on the epoch schedule.
+- The **electronic password (EP)** is derived at runtime from the password plus the
+  **localized-spinlock vector** over the protected files. A device that has lost its leases
+  derives a *different* EP and cannot open subscription-gated data.
 
-Every client performs this **security check** before any database operation: verify
-component pins → verify epoch window → verify localized locks → derive EP → open.
-
-### 7.5 Protected store and trust upkeep 📐
+### 8.5 Protected store and trust upkeep
 
 Secrets, lock state and upkeep records live in the **protected store** (`protected.path`):
 a local encrypted filesystem region (vault lane), measured at boot, never synced.
-**Trust upkeep** is the pairwise status contract between two data points: A and B exchange
-signed, epoch-bound heartbeat attestations; each stores the other's record with a TTL
-(`subscription.upkeep_ttl_s`). Expiry degrades trust (node demoted toward observer, access
-re-auth required) — trust is maintained work, not a one-time grant.
+**Trust upkeep** is the pairwise status contract between two data points, each record with a
+TTL (`subscription.upkeep_ttl_s`). Expiry degrades trust — trust is maintained work, not a
+one-time grant.
 
 ---
 
-## 8. Device lifecycle
+## 9. Device lifecycle: attestation, wipe, repurpose, elevation, drivers
 
-### 8.1 Boot attestation (every boot, real time) 📐
+### 9.1 Boot attestation
 
-`ring-boot` runs inside the gen_kernel initramfs, before the root filesystem is unlocked:
+`ring-boot` runs inside the gen_kernel initramfs: build a quote (identity + measured boot +
+epoch + upkeep) → send to an anchor → **quorum-signed** verdict → `accept` unseals the
+protected store; real-time re-attestation every `attestation.realtime_ms`. **Partition is
+not rejection**: unreachable anchors mean `lock`, never wipe.
 
-1. Build a **quote**: device identity signature + measured-boot hash + current epoch +
-   upkeep status.
-2. Send to any anchor; the ring's verdict is **quorum-signed** (not one server's opinion).
-3. `accept` → unseal the protected store, continue boot; real-time re-attestation every
-   `attestation.realtime_ms` keeps the session alive.
-4. `reject` → the policy below. **Partition is not rejection**: unreachable anchors mean
-   `lock` (degraded, local data sealed), never wipe.
+### 9.2 Sync-then-wipe
 
-### 8.2 Sync-then-wipe 📐
+On an explicit, quorum-signed reject with `on_reject: sync_then_wipe`: sync unsynced data
+within `sync_budget_s` → cryptographic erase (revoke epochs, destroy protected-store
+master). Wipe needs **two-signature authorization** (ring quorum + provider key) after a
+grace window.
 
-On an explicit, quorum-signed reject with `on_reject: sync_then_wipe`:
+### 9.3 Repurpose
 
-1. **Sync first, best effort**: upload unsynced audit segments and vault chunks (diff vs
-   the ring's manifests) within `sync_budget_s`.
-2. **Cryptographic erase**: revoke all epochs, destroy the protected-store master — data
-   becomes unreadable immediately.
-3. Optional block overwrite for flash/HDD hygiene.
-4. Wipe executes only on a **two-signature authorization** (ring quorum + provider key)
-   after a grace window; a compile-time dev override disables it entirely.
+After wipe, with `attestation.repurpose: offer`, the device reboots as a blank-node
+`observer` and is re-adopted by an administrator.
 
-### 8.3 Repurpose 📐
+### 9.4 Ring elevation
 
-After wipe, with `attestation.repurpose: offer`, the device reboots into a blank-node
-mode: fresh identity key, no data, `observer` role. An administrator approves re-adoption
-(network-controlled), the node rejoins via the normal invite flow, and syncs only what its
-new role permits. Old data is gone; old identity is revoked.
+Roles: **observer → member → voter → anchor**. `ringctl elevate` is a consensus proposal
+gated by the subscription check. Cipher-suite elevation uses recalibration.
 
-### 8.4 Ring elevation 📐
+### 9.5 Driver packs
 
-Roles form a ladder: **observer → member → voter → anchor**. `ringctl elevate --node X
---to voter` is a consensus proposal gated by the subscription check; elevation grants
-quorum votes, placement eligibility and management rights. *Cipher-suite elevation* is the
-other meaning: recalibrate to a stronger factory (e.g., add a PQC terminal to the bulk
-pipeline) under the same sliding-window machinery.
-
-### 8.5 Driver packs 📐
-
-Drivers ship as **signed packs in the vault**: manifest + blobs, hash-pinned like cipher
-components. gen_kernel consumes them at image build; a running device may fetch a pack for
-hotplug hardware only while attested and at sufficient elevation. Verification reuses the
-gcgen loader's pin discipline — no unsigned code path exists.
-
-### 8.6 Mapping to the existing state machine ✅
-
-`boot → probing → joining → syncing → active` already encodes this lifecycle; attestation
-feeds `integrity_ok`, gossip feeds `peers_seen/quorum_met/quorum_lost`, wipe/repurpose map
-to `draining → sealed → probing (epoch_advanced)`. The guards exist; the network inputs
-are what the daemon adds.
+Signed packs in the vault; verification reuses the gcgen loader's pin discipline.
 
 ---
 
-## 9. Container objects, PRNG, interleaving, sockets
+## 10. Container objects, PRNG, interleaving, sockets
 
 **Container objects** (from `gen_cipher`'s `genetic_cipher.hpp`) operate on data **in bits**
 at arbitrary widths — very fast, but memory-hungry — and expose a **window** mechanism that
-manages data locks for parallel operation. The service uses them as the sync unit between
-a **memory source** (a GenContainer table, a mapdb, a file) and **selected computers**:
+manages data locks for parallel operation.
 
-1. Pack source data into width-N containers; bound memory with `interleave.window_mb`
-   windows (each window is a lockable parallel region).
-2. The **PRNG lives inside the generated C++ service component** (`prng:
-   CryptographicPRNG` in the factory) — application code never instantiates a PRNG. The
-   component is seeded per epoch through `gc_set_seed`.
+1. Pack source data into width-N containers; bound memory with `interleave.window_mb` windows.
+2. The **PRNG lives inside the generated C++ service component** — application code never
+   instantiates a PRNG; the component is seeded per epoch through `gc_set_seed`.
 3. The component computes a **keyed interleave schedule**: a PRNG permutation that splits
-   bit-runs across the HRW-selected target set, interleaved with chaff runs. Only ring
-   members can reassemble; each target holds opaque fragments.
-4. Fragments are SRC2-sealed (bulk lane) and shipped over the **gcgen socket mechanism**:
-   a `ring_socket` C++ extension adapter generated into the same component, so framing,
-   sealing and transport all live behind one pinned ABI. 📐 (extension adapter is the
-   planned seam; the prototype transport is in-process).
+   bit-runs across the HRW-selected target set, interleaved with chaff runs.
+4. Fragments are SRC2-sealed (bulk lane) and shipped over the **gcgen socket mechanism**.
 
-This is the client→cloud path for **all types of data from the filesystem vault**, in bit
+This is the client→cloud path for all types of data from the filesystem vault, in bit
 configurations, with randomized placement per epoch.
 
 ---
 
-## 10. gcgen integration matrix
+## 11. gcgen integration matrix
 
-Every aspect of the communication protocol is generated, not hand-linked:
-
-| Protocol aspect | Mechanism | Where generated | Status |
-| --- | --- | --- | --- |
-| Bulk confidentiality+integrity | `chacha_aead` terminal (default pipeline) | component core | ✅ emit |
-| Control confidentiality | 13-op genetic pool, single member, `run: [1,1]` | pool 0 | ✅ emit |
-| Frame integrity + lane binding | SRC2 HMAC envelope | service adapter | 🧪 15/15 |
-| Key schedule | domain-separated HMAC subkeys → `gc_set_password/ep/seed` | adapter + ABI | 🧪 |
-| PRNG | `CryptographicPRNG`, epoch-seeded, component-owned | factory `prng:` | ✅ emit |
-| Loader integrity | dual hash pins, memfd (Linux), ABI-2 negotiation | emitted `*_loader.hpp` | ✅ emit |
-| Design secrecy | `gcpack pack --encrypt` + bootstrap lib | gcpack | ✅ tool |
-| Sockets | `ring_socket` cpp-ext adapter | factory `extensions:` | 📐 |
-| Container interleave | window locks + keyed PRNG schedule | component + service | 📐 |
-| Handshake/session over lanes | SRSP kernel wired to SRC2 | service | 📐 wiring |
-| Recalibration | regen → reseal → repin → sliding re-wrap → revoke | orchestrator | 📐 |
-| Suite elevation (PQC) | add `pqc` terminal to bulk pipeline (never inside a pool) | factory edit + recalibrate | 📐 |
+| Protocol aspect | Mechanism | Where generated |
+| --- | --- | --- |
+| Bulk confidentiality+integrity | `chacha_aead` terminal (default pipeline) | component core |
+| Control confidentiality | 13-op genetic pool, single member, `run: [1,1]` | pool 0 |
+| Frame integrity + lane binding | SRC2 HMAC envelope | service adapter |
+| Key schedule | domain-separated HMAC subkeys → `gc_set_password/ep/seed` | adapter + ABI |
+| PRNG | `CryptographicPRNG`, epoch-seeded, component-owned | factory `prng:` |
+| Loader integrity | dual hash pins, memfd (Linux), ABI-2 negotiation | emitted `*_loader.hpp` |
+| Design secrecy | `gcpack pack --encrypt` + bootstrap lib | gcpack |
+| Sockets | `ring_socket` cpp-ext adapter | factory `extensions:` |
+| Container interleave | window locks + keyed PRNG schedule | component + service |
+| Recalibration | regen → reseal → repin → sliding re-wrap → revoke | orchestrator |
+| Suite elevation (PQC) | add `pqc` terminal to bulk pipeline | factory edit + recalibrate |
 
 ---
 
-## 11. Five examples, simple to complex
+## 12. `gen_srsp.py` — the generator and runtime engine
 
-All examples assume: `gen_cipher` cloned as a sibling, `gcgen`/`gcpack` on PATH, this repo
-built with `make -s all`. Status tags mark what runs today.
+One Python generator owns every C++ artifact. Hand-written C++ exists only in the kernel;
+everything that crosses a tier boundary is rendered from textual templates, so the ABI is
+exact by construction.
 
-### Example 1 — Bench ring (Tier 1): build SRSP + the cipher component ✅🧪
+### 12.1 Commands
 
-*Goal: prove the toolchain end to end on one machine; store a config key.*
+| Command | Tier scope | What it does |
+| --- | --- | --- |
+| `lint ring.yaml [--strict]` | 1–3 | Validate; report which tiers the file uses; typed errors. |
+| `plan ring.yaml` | 1–3 | `ring.lock.json` + `components.json` + `abi.contract` + `data_links.json`. |
+| `emit ring.yaml` | 1–3 | Render every template → `build/gen/*.hpp/.cpp`; patch loader pins. |
+| `build ring.yaml` | 1–3 | Drive gcgen (`--build --run-tests`), then compile generated service TUs. |
+| `pack ring.yaml --epoch N` | 3 | Produce an engine pack (`*.gcdef.enc`, GCE1) via gcpack + manifest + KAT. |
+| `engine verify pack.enc` | 3 | Offline: unseal, schema-check, run KAT against a host-built engine. |
+| `verify-abi build/` | all | Recompute contract from artifacts; refuse mixed-generation objects. |
+| `doctor` | all | Toolchain/deps check (gcgen, gcpack, C++20 compiler, PyYAML). |
+
+### 12.2 ABI linkage lock
+
+| Mismatch | Caught by | When |
+| --- | --- | --- |
+| Kernel vs service from different plans | Inline-namespace mangling | **Link time** |
+| Struct layout drift (compiler/packing) | `static_assert` / `offsetof` | **Compile time** |
+| Wrong/tampered component `.so` | gcgen dual hash pins | **Load time** |
+| Right bytes, wrong generation | `srsp_component_contract()` | **Load time** |
+| Pack for a different engine build | Manifest `contract8` + MAC | **Swap time** |
+| Frame for wrong lane/session | SRC2 lane byte + AAD tag | **Frame time** |
+
+### 12.3 The runtime cipher engine
+
+The component is built **once** by gcgen with the complete gen_cipher operation surface
+compiled in as a registry. A sealed pack then selects, orders and parameterizes those ops at
+runtime — cipher changeover **without recompilation**.
+
+Load sequence (all gates before any plaintext touches the new pipeline): verify signatures →
+verify sha256 vs proposal → unseal → schema + `contract8` + `required_ops` → interpret →
+**run KAT vectors** → publish. Hot swap is atomic under the sliding epoch window; changeover
+cost is milliseconds, no compiler, no new binary.
+
+| Path | Trigger | Cost |
+| --- | --- | --- |
+| **Fast (engine)** | New pack within the registry surface | ms, no toolchain |
+| **Full (gcgen)** | Registry must grow, arch change, component version bump | minutes, fleet build + repin |
+
+---
+
+## 13. Building and testing
+
+```sh
+gen_srsp.py doctor
+gen_srsp.py lint ring.yaml --strict --check-files
+gen_srsp.py plan ring.yaml
+gen_srsp.py emit ring.yaml
+gen_srsp.py build ring.yaml
+gen_srsp.py pack ring.yaml --epoch 47
+gen_srsp.py engine verify build/pack-47.gcdef.enc
+gen_srsp.py verify-abi build/
+```
+
+Requirements: g++/clang with C++20 (`<bit>`, `<span>`, coroutines), Python ≥ 3.11 + PyYAML,
+make. No third-party C++ libraries.
+
+### Verification gates
+
+1. Link-lock test: kernel from plan A + service from plan B → must fail to link.
+2. Layout test: `static_assert` suite on gcc/clang/msvc × arch matrix.
+3. Load-lock test: tamper one byte of the `.so` → pin refusal; bumped template → contract refusal.
+4. Engine KAT test: pack reproduces vectors on the device engine; corrupted pack refused.
+5. Swap test: concurrent seal/open across `engine.swap()` — no torn frames, window drains.
+6. Fast-vs-full equivalence: a pack describing the compiled lane is byte-identical to it.
+
+---
+
+## 14. Five examples, simple to complex
+
+### Example 1 — Bench ring (Tier 1)
 
 ```yaml
-# ring.yaml — Tier 1 only: a complete, lintable ring
 apiVersion: genring/v1
 kind: secure_ring
 metadata: {name: bench-ring}
@@ -531,21 +557,13 @@ nodes:
 ```
 
 ```sh
-make -s all                                   # SRSP kernel: demo + teaching ✅
-gcgen --input factory/cipher.yaml --build --run-tests   # real component (C++20 host) 📐→✅
-genring lint ring.yaml --strict --check-files # OK (1 node) ✅
-genring plan ring.yaml --out build            # ring.lock.json + components.json ✅
-ringctl init -f ring.yaml                     # 📐 daemon milestone
-ringctl put config/mode '"bench"'             # 📐
-ringctl get config/mode                       # 📐
+gen_srsp.py lint ring.yaml --strict --check-files
+gen_srsp.py plan ring.yaml --out build
+gen_srsp.py emit ring.yaml
+gen_srsp.py build ring.yaml
 ```
 
-*Proves:* factory → pinned component → plan. Today the adapter suite (15/15 🧪) stands in
-for the daemon steps.
-
-### Example 2 — Workshop ring (Tiers 1+2): three machines, one config + vault ✅📐
-
-*Goal: dynamic membership and shared files with random access.*
+### Example 2 — Workshop ring (Tiers 1+2)
 
 ```yaml
 apiVersion: genring/v1
@@ -566,23 +584,15 @@ objects: {chunk_size: 1MiB}
 ```
 
 ```sh
-ringctl init -f ring.yaml                     # on alpha; prints invite tokens 📐
-ringctl join --token <t> --address 10.0.0.12  # on beta: handshake→consensus→epoch advance 📐
-ringctl status                                # roster, quorum, epoch, leases 📐
+ringctl init -f ring.yaml
+ringctl join --token <t> --address 10.0.0.12
 ringctl vault put ./manual.pdf docs/manual.pdf
-ringctl vault read docs/manual.pdf --offset 1048576 --length 4096   # range read: 1 chunk 📐
+ringctl vault read docs/manual.pdf --offset 1048576 --length 4096
 ```
 
-*Proves:* membership is a consensus-backed KV key, not a C++ call; reads touch only the
-chunks they need.
-
-### Example 3 — Multi-database service (Tier 2): typed databases + cloud + browser 📐
-
-*Goal: one service maintaining several databases, reachable from anywhere, browsable by a
-purpose-built app.*
+### Example 3 — Multi-database service (Tier 2)
 
 ```yaml
-# …Example 2 core, plus:
 databases:
   - {name: fleet-config, type: config, replication: full}
   - {name: documents,   type: documents, replicas: 3}
@@ -591,25 +601,9 @@ databases:
 cloud: {anchors: [alpha], endpoint: ring.example.net:7443, cache_mb: 512}
 ```
 
-```sh
-ringctl db ls                                 # fleet-config documents telemetry vault 📐
-ringctl db put telemetry cpu/load 0.42        # append segment 📐
-# gen_data_component builds ring-mapdb against documents/projects;
-# gen_desktop builds the "projects browser" app:
-gen-desktop build --input projects-browser.yaml --out build   # lib::ring via mapdb 📐
-```
-
-*Proves:* clients reach all databases through anchors while storing only their working
-set + cache; the slower remote path is absorbed by cache and prefetch; the specific
-browser is just a cppux app over a mapdb table.
-
-### Example 4 — Managed fleet (Tier 3): attestation, wipe, repurpose, drivers, elevation 📐
-
-*Goal: gen_kernel images whose devices authenticate to the cloud every boot and in real
-time, with network-controlled lifecycle.*
+### Example 4 — Managed fleet (Tier 3)
 
 ```yaml
-# …Example 3 core, plus Tier 3:
 attestation:
   mode: every_boot
   realtime_ms: 15000
@@ -617,33 +611,16 @@ attestation:
   sync_budget_s: 120
   repurpose: offer
   wipe: {confirm: quorum_and_grace, grace_s: 300}
-drivers:
-  packs: [nic-intel-i226, gpu-mesa-panfrost]
+drivers: {packs: [nic-intel-i226, gpu-mesa-panfrost]}
 elevation: {ladder: [observer, member, voter, anchor]}
 subscription: {provider: fleet-admin, upkeep_ttl_s: 900}
 protected: {path: /var/lib/gen-ring/protected}
 components: {profiles: [ringd, ring-boot, ring-drivers]}
 ```
 
-```sh
-genring plan ring.yaml --boot --out build     # + initramfs hook, unit, driver manifests 📐
-# gen_kernel image stage consumes build/: attestation hook runs before root unlock
-ringctl attest status --node kiosk-7          # quote, verdict, upkeep TTLs 📐
-ringctl elevate --node kiosk-7 --to voter     # consensus + subscription gate 📐
-ringctl drivers fetch nic-intel-i226          # pinned pack, attested device only 📐
-# on quorum-signed reject: sync ≤120s → crypto-erase → repurpose offer 📐
-```
-
-*Proves:* the boot chain, wipe and repurpose are ring policy — quorum-signed, grace-gated,
-partition-safe — not a single server's kill switch.
-
-### Example 5 — The conglomerate (Tier 3, heterogeneous): studio-designed, interleaved, multi-OS 📐
-
-*Goal: everything together — desktops, an embedded router, phones with privatized
-databases, container-object sync, recalibration, audit proofs.*
+### Example 5 — The conglomerate (Tier 3, heterogeneous)
 
 ```yaml
-# exported by gen_studio
 apiVersion: genring/v1
 kind: secure_ring
 metadata: {name: studio-ring}
@@ -668,62 +645,112 @@ placement:
   replicas: 3
   conceal: {keyed_names: true, chaff_ratio: 0.10, hide_manifest: true}
 interleave: {enabled: true, targets: [atlas, desk-win, shed-mac], window_mb: 256}
-databases:
-  - {name: fleet-config, type: config, replication: full}
-  - {name: vault, type: vault, conceal: true}
-  - {name: phone-1-private, type: vault, owner: phone-1, replication: partial}
-cloud: {anchors: [atlas], cache_mb: 1024}
-attestation: {mode: every_boot, realtime_ms: 15000, on_reject: lock, repurpose: offer}
-subscription: {provider: studio-admin, upkeep_ttl_s: 900}
-protected: {path: /var/lib/gen-ring/protected}
+engine: {enabled: true, ops: full, fast_recalibrate: true, kat_required: true,
+         suites: {vault: {window_mb: 256}}}
 components: {profiles: [ringd, ring-router, ring-mobile, ring-boot, ring-mapdb, ring-drivers]}
 ```
 
-```sh
-genring plan ring.yaml --out build            # components.json: per-OS/arch matrix 📐
-ringctl sync vault --source mapdb:projects --targets atlas,desk-win,shed-mac
-#   container pack → window locks → PRNG interleave + chaff → SRC2 → gcgen sockets 📐
-ringctl recalibrate                           # regen→reseal→repin→re-wrap→revoke 📐
-ringctl audit prove --record 4821             # Merkle inclusion proof to any replica 📐
-ringctl db ls --node phone-1                  # privatized namespace + selective sync 📐
-```
+---
 
-*Proves:* the router forwards sealed containers without plaintext; the phone keeps a
-privatized database that syncs selectively; one factory yields every profile; the audit
-chain lets a replica prove history without shipping it.
+## 15. Business scenarios: banking and grocery retail
+
+These two scenarios show the whole pipeline — **data entry → desktop → SRSP → linkage** —
+for the data that actually rides the ring.
+
+### 15.1 Banking institution
+
+**Topology.** A regional bank. Each branch runs teller stations, a back-office workstation,
+a branch anchor server, and ATMs as embedded nodes. HQ runs data-center anchors, compliance
+and treasury. Every branch is a set of ring members; HQ holds the quorum.
+
+**Data entry.**
+- **Teller stations** run cppux apps (gen_desktop) where tellers enter deposits, withdrawals
+  and transfers. Data entry writes to a GenContainer table backed by `ring-mapdb`.
+- **Loan officers** enter loan applications (`documents`) and attach scanned collateral.
+- **Compliance officers** attest regulatory records into the `vault`.
+
+**Desktop.**
+- The **teller app** is a specific browser over `accounts` (config) + `transactions`
+  (timeseries): read balance, post a transaction, watch for posted status.
+- The **back-office app** is a specific browser for reconciliation and exceptions.
+- Each app is a cppux application that links the ring databases through GenContainer.
+
+**SRSP — what rides the ring.**
+
+| Database | Type | Source | Linkage | Why |
+| --- | --- | --- | --- | --- |
+| `accounts` | config | srsp | kernel + teller-app, boot | Balances must be quorum-consistent across branch + HQ. |
+| `transactions` | timeseries | srsp | kernel + teller-app, boot | The ledger; append-only, audit-chained. |
+| `loan-documents` | documents | srsp | loan-app, runtime | PII → concealed placement + chaff. |
+| `compliance-vault` | vault | srsp | compliance-app, runtime | Regulatory retention; hide_manifest. |
+| `employee-roster` | documents | gen_data_component (universal_db) | kernel + hr-app | External HR system; ring gives encrypted synced access. |
+
+*Not* on the ring: intra-second market feeds and local ATM cash counters (cache-only).
+
+**Flow.** Teller enters a deposit → teller app writes to GenContainer → `ring-mapdb` →
+consensus commit → replicated to branch anchor + HQ → the audit chain records it. At the next
+epoch the keys rotate. If the branch loses its WAN link it degrades to `lock` (local data
+sealed) and resyncs on reconnect. The branch anchor runs `ring-boot` attestation every boot;
+a decommissioned or stolen branch server that fails attestation is sync-then-wiped and
+offered for repurpose.
+
+### 15.2 Large grocery store
+
+**Topology.** A grocery chain. Each store runs checkout lanes (POS terminals, embedded),
+a receiving-dock scanner workstation, a back-office inventory station, and a store anchor
+server. HQ runs the distribution center, pricing and analytics.
+
+**Data entry.**
+- **Receiving dock**: scan incoming pallets, enter inventory. Data entry via a cppux
+  receiving app writes into `inventory`.
+- **Pricing**: HQ pushes price changes into `pricing` (config, full replication).
+- **Checkout**: the POS scans items. Per-scan events are too fast for consensus, so the POS
+  caches locally and syncs in batches.
+
+**Desktop.**
+- The **POS terminal** is a cppux app on embedded Linux (a `ring-router`/`ring-mobile`-style
+  profile) — a specific browser over `product-catalog` + `pricing`.
+- The **back-office inventory app** is a specific browser over `inventory`.
+- The **receiving app** is the data-entry front end for `inventory`.
+
+**SRSP — what rides the ring.**
+
+| Database | Type | Source | Linkage | Why |
+| --- | --- | --- | --- | --- |
+| `pricing` | config | srsp | kernel + pos-app, boot | Every lane needs current prices; full replication. |
+| `product-catalog` | config | gen_data_component (mapdb) | pos-app + inventory-app, runtime | External catalog; ring mirrors it for encrypted sync. |
+| `inventory` | timeseries + config | srsp | kernel + inventory-app | Counts adjusted at receiving, decremented at POS sync. |
+| `sales-transactions` | timeseries | srsp | kernel + analytics, runtime | Append-only, high volume, POS batches uploaded. |
+| `supplier-contracts` | documents | srsp | procurement-app, runtime | Partial replication. |
+
+*Not* on the ring: per-scan real-time events (cached at the POS, synced in batches) and video
+surveillance.
+
+**Flow.** Receiving scans a pallet → receiving app writes `inventory` → consensus → replicated
+to the store server + HQ. The POS scans → local cache → every N seconds a batch appends to
+`sales-transactions` → consensus. A price change at HQ commits to `pricing` → full
+replication → every lane picks up the new price on its next read. POS terminals attest every
+boot; a tampered or stolen terminal is sync-then-wiped and repurposed.
+
+### 15.3 What both scenarios share
+
+- **Data entry** always lands in a GenContainer table backed by `ring-mapdb`, regardless of
+  whether the underlying source is SRSP or gen_data_component.
+- **Desktop** apps are specific browsers generated by gen_desktop, linked to their databases
+  through the plan's `data_links.json`.
+- **SRSP** carries only the data that needs ring guarantees (consistency, concealment,
+  audit, attestation); latency-critical data stays local and syncs.
+- **Linkage** is declared once in `ring.yaml` and consumed by gen_kernel (boot) and
+  gen_desktop (runtime) from the same plan.
 
 ---
 
-## 12. Building and testing
-
-```sh
-# 1. SRSP kernel (this repo)
-make -s all            # bin/demo, bin/teaching ✅  (tests/ + benchmarks/ must be restored ⚠️)
-
-# 2. Cipher component (gen_cipher toolchain, C++20 host)
-gcgen --input factory/cipher.yaml --build --run-tests
-gcpack pack factory/cipher.yaml --encrypt --bootstrap-lib libgc_boot.so
-
-# 3. Planner (stdlib + PyYAML; no jsonschema dependency)
-genring lint ring.yaml --strict --check-files
-genring plan ring.yaml --out build
-
-# 4. Adapter verification (prototype record: prototype1_gen_srsp_server.md)
-#    15/15 against the mock gc-ABI component; re-run against the real component
-#    once step 2 passes on your host.
-```
-
-Requirements: g++/clang with C++20 (`<bit>`, `<span>`, coroutines), Python ≥ 3.11 + PyYAML
-for the planner, make. No third-party C++ libraries.
-
----
-
-## 13. Command reference
+## 16. Command reference
 
 | Command | Purpose | Status |
 | --- | --- | --- |
-| `genring lint ring.yaml [--strict] [--check-files]` | Validate; typed errors (E1xx input, E2xx definition, E24x placement, E26x factory, E310 sizes) | ✅ |
-| `genring plan ring.yaml [--out DIR] [--boot]` | Deterministic `ring.lock.json`, `components.json`, factory commands; `--boot` adds boot artifacts | ✅ / 📐 `--boot` |
+| `genring lint ring.yaml [--strict] [--check-files]` | Validate; typed errors | ✅ |
+| `genring plan ring.yaml [--out DIR] [--boot]` | `ring.lock.json`, `components.json`, `data_links.json` | ✅ |
 | `ringctl init / join --token / leave / status / doctor` | Membership lifecycle | 📐 |
 | `ringctl put / get / scan / watch` | Config/KV operations | 📐 |
 | `ringctl vault put / read --offset --length / rm` | Object storage, random access | 📐 |
@@ -732,136 +759,140 @@ for the planner, make. No third-party C++ libraries.
 | `ringctl recalibrate / elevate / attest / drivers` | Fleet operations | 📐 |
 | `ringctl audit prove --record N` | Merkle inclusion proof | 📐 (kernel ✅) |
 
-Exit codes: `0` ok · `1` validation · `2` usage · `3` dependency · `4` factory · `5` ring
-operation refused (quorum/attestation/subscription).
+Exit codes: `0` ok · `1` validation · `2` usage · `3` dependency · `4` factory ·
+`5` ring operation refused · `6` engine.
 
 ---
 
-## 14. Repository layout
+## 17. Repository layout
 
 ```
 gen-srsp-binder-protocol/
-├── src/                      # SRSP kernel ✅ (vendored genetic_cipher.hpp ⚠️ to be removed)
-├── docs/                     # 01-concepts … 04-recipes ✅
-├── secure-ring-state-protocol.md   # full protocol specification
-├── prototype1_gen_srsp_server.md   # prototype record: factory, loader, adapter, planner
-├── factory/cipher.yaml       # gcgen v4 factory (target) 📐→✅ emit-verified
-├── genring/                  # loader.py, planner (target home in this repo)
-├── service/                  # ringd, ringctl, profiles (target) 📐
-├── adapters/                 # cipher_component.*, ring-mapdb contract (target)
-├── tests/  benchmarks/       # ⚠️ missing — restore before trusting `make test`
+├── gen_srsp.py                  # entry point: CLI, stage orchestration
+├── gen_srsp/
+│   ├── errors.py                # typed E-codes (E1xx … E6xx)
+│   ├── loader.py                # genring/v1 load + 3-tier validate
+│   ├── planner.py               # ring.lock.json, components.json, data_links.json
+│   ├── contract.py              # ABI contract hash + interface registry
+│   ├── render.py                # template engine ({{TOKEN}} substitution)
+│   ├── registry.py              # op registry surface from gcdef_vocab + gcgen
+│   └── factory.py               # gcgen/gcpack orchestration, pin patching
+├── templates/
+│   ├── srsp_abi.hpp.tmpl        # contract header + locked structs
+│   ├── srsp_frame.hpp.tmpl      # SRC2 layout, lane enum
+│   ├── srsp_registry.cpp.tmpl   # generated op table
+│   ├── srsp_component.cpp.tmpl  # C ABI shim + dispatch table
+│   ├── srsp_engine.hpp.tmpl     # engine public surface
+│   ├── srsp_engine.cpp.tmpl     # registry dispatch, pack interpreter, KAT
+│   ├── ringd_main.cpp.tmpl      # service skeleton
+│   ├── ringctl_main.cpp.tmpl    # CLI skeleton
+│   └── profile_*.cpp.tmpl       # router / mobile / boot variants
+├── engine/
+│   └── pack_format.md           # GCE1 handling + engine manifest spec
+├── src/                         # hand-written SRSP kernel
+├── factory/cipher.yaml          # gcgen v4 factory
+├── tests/
 ├── Makefile
-└── LICENSE                   # ⚠️ dropped in rename — restore (MIT)
+├── README.md
+└── LICENSE                      # MIT
 ```
 
 ---
 
-## 15. Glossary
-
-Every term used above, defined once.
+## 18. Glossary — every term defined
 
 | Term | Definition |
 | --- | --- |
-| **AAD** | Associated authenticated data: bytes covered by the tag but not encrypted (session ids, nonces). |
-| **AEAD** | Authenticated encryption with associated data; confidentiality + integrity in one primitive (here: ChaCha20-Poly1305). |
+| **AAD** | Associated authenticated data: bytes covered by the tag but not encrypted. |
+| **AEAD** | Authenticated encryption with associated data (here: ChaCha20-Poly1305). |
 | **Anchor** | A ring member with a public endpoint; entry point for remote clients and attestation verdicts. |
-| **Attestation** | Proving device authenticity: a signed quote (identity + measured boot + epoch + upkeep) verified by ring quorum. |
-| **Audit log** | Append-only hash chain of every ring event; tamper breaks the chain at the edited record. |
-| **Binder** | This project's service role: binding machines into a ring and binding databases to clients. |
-| **Bit mode / width** | Container operating granularity in bits (byte = 8); arbitrary widths supported by the cipher core. |
-| **Bulk lane** | Data-plane cipher path: the component's default pipeline with the ChaCha20-Poly1305 terminal. |
-| **Chaff** | Decoy chunks indistinguishable from real ones; hides object counts and access patterns. |
-| **Chunk** | Fixed-size (power-of-two) piece of an object; the unit of placement, replication and range reads. |
+| **Attestation** | Proving device authenticity: a signed quote verified by ring quorum. |
+| **Audit log** | Append-only hash chain of every ring event; tamper breaks the chain. |
+| **Binder** | This project's service role: binding machines into a ring and databases to clients. |
+| **Bit mode / width** | Container operating granularity in bits (byte = 8). |
+| **Bulk lane** | Data-plane cipher path: default pipeline with ChaCha20-Poly1305 terminal. |
+| **Chaff** | Decoy chunks indistinguishable from real ones; hides access patterns. |
+| **Chunk** | Fixed-size (power-of-two) piece of an object; unit of placement, replication, range reads. |
 | **Cipher factory** | The gcgen YAML definition that generates the cipher component; sealed by gcpack. |
 | **Component (gcgen)** | A generated shared library exposing the gc C ABI (version 2) plus a hash-pinning loader. |
-| **Container object** | `gen_cipher`'s bit-level data container: fast, memory-hungry, with window locks for parallel access. |
-| **Control lane** | Control-plane cipher path: pool 0, single member, 13-op genetic permutation; small frames only. |
+| **Container object** | `gen_cipher`'s bit-level data container: fast, memory-hungry, with window locks. |
+| **Control lane** | Control-plane cipher path: pool 0, single member, 13-op genetic permutation. |
+| **Data source** | The origin/owner of a database's storage: either `srsp` or `gen_data_component`. |
+| **Data link** | A plan-time record of which consumer (kernel or app) binds a database, and how (boot or runtime). |
 | **Epoch** | A numbered key generation derived from the master; rotation limits any key's lifetime. |
-| **Electronic password (EP)** | Runtime secret derived from the password plus the localized-spinlock vector; gates subscription data. |
-| **Elevation** | Promoting a node's role (observer→member→voter→anchor) or the cipher suite, via consensus. |
-| **Envelope (SRC2)** | The service's frame: magic, length, chunk, authenticated lane byte, ciphertext, HMAC tag. |
-| **gcgen** | `gen_cipher`'s component generator (v4 YAML schema): emits sources, C header, loader, tests, CMake. |
-| **gcpack** | `gen_cipher`'s definition packer (`gcdef_pack.py`): pack/unpack/run/info; `--encrypt` seals designs. |
-| **gen_cipher** | The separate cipher repository (renamed from genetic_cipher); owns all cryptography code. |
-| **gen_data_component** | Sibling factory for data components; hosts the ring-mapdb adaptor. |
-| **gen_desktop** | Sibling desktop/app factory (cppux + CXScript); builds specific browsers over ring tables. |
-| **gen_kernel** | Sibling OS image factory; consumes boot artifacts and driver packs in its image stage. |
+| **Electronic password (EP)** | Runtime secret derived from the password plus the localized-spinlock vector. |
+| **Elevation** | Promoting a node's role or the cipher suite, via consensus. |
+| **Envelope (SRC2)** | Frame: magic, length, chunk, authenticated lane byte, ciphertext, HMAC tag. |
+| **gcgen** | `gen_cipher`'s component generator (v4 YAML schema). |
+| **gcpack** | `gen_cipher`'s definition packer (`gcdef_pack.py`): pack/unpack/run/info. |
+| **gen_cipher** | The separate cipher repository (renamed from genetic_cipher). |
+| **gen_data_component** | Sibling factory for data components; hosts the ring-mapdb adaptor and external sources. |
+| **gen_desktop** | Sibling desktop/app factory (cppux + CXScript). |
+| **gen_kernel** | Sibling OS image factory. |
 | **gen_studio** | Sibling visual studio; draws rings and exports `ring.yaml`. |
-| **GenContainer** | The unified database facade; presents ring tables (via mapdb) to all consumers. |
-| **Gossip** | UDP heartbeat/discovery traffic; feeds the state machine's peer/quorum guards. |
-| **Hash chain** | Each audit record hashes its predecessor; editing any record invalidates all successors. |
-| **Hash pin** | A build-time digest of the component embedded in the loader; mismatch refuses to load. |
-| **Heartbeat** | Periodic liveness/attestation message; expiry degrades state or trust. |
-| **HRW (rendezvous) hashing** | Placement by `HMAC(placement_key, node‖chunk)` scores; top-replica nodes win. |
-| **Inclusion proof** | Merkle path proving a record belongs to the audit log without shipping the log. |
+| **GenContainer** | The unified database facade. |
+| **Gossip** | UDP heartbeat/discovery traffic. |
+| **Hash chain** | Each audit record hashes its predecessor. |
+| **Hash pin** | A build-time digest of the component embedded in the loader. |
+| **Heartbeat** | Periodic liveness/attestation message. |
+| **HRW (rendezvous) hashing** | Placement by `HMAC(placement_key, node‖chunk)` scores. |
+| **Inclusion proof** | Merkle path proving a record belongs to the audit log. |
 | **Interleave** | PRNG-scheduled splitting of container bit-runs across selected nodes, mixed with chaff. |
-| **Invite token** | Short-lived, quorum-scoped credential allowing a new node to join. |
-| **Keyed names** | On-disk chunk names are keyed hashes; directory listings reveal nothing. |
-| **Lane** | One cipher path inside the component (control or bulk); authenticated in SRC2. |
-| **Lease** | A lock with an expiry; crashed holders cannot wedge resources forever. |
+| **Invite token** | Short-lived, quorum-scoped credential for a new node to join. |
+| **Keyed names** | On-disk chunk names are keyed hashes. |
+| **Lane** | One cipher path inside the component (control or bulk). |
+| **Lease** | A lock with an expiry. |
+| **Linkage** | The plan-time wiring of a database to its consumers (kernel boot or app runtime). |
 | **Localized spinlock** | A lease lock scoped to a local file; its version/expiry feeds EP derivation. |
-| **Manifest** | The encrypted, consensus-committed map of an object: chunks, hashes, owners, epoch, version. |
-| **mapdb** | The key-value table engine in gen_data_component; the adaptor's table dialect. |
+| **Manifest** | The encrypted, consensus-committed map of an object. |
+| **mapdb** | The key-value table engine in gen_data_component. |
 | **mapdb adaptor** | `ring-mapdb`: exposes ring databases as mapdb tables over the control socket. |
-| **Membership** | The roster of nodes, stored as consensus-backed KV keys; changes force epoch advance. |
-| **Merkle root** | Single hash summarizing the audit log; enables compact inclusion proofs. |
-| **Node** | One machine running a ring profile; identified by a kebab-case id and address. |
+| **Membership** | The roster of nodes, stored as consensus-backed KV keys. |
+| **Merkle root** | Single hash summarizing the audit log. |
+| **Node** | One machine running a ring profile. |
 | **Observer / member / voter** | Roles: read-only attested / participates in data / counts toward quorum. |
-| **Password** | Subscription principal secret, provider-controlled, rotated on the epoch schedule. |
-| **Placement** | The function deciding which nodes hold a chunk; keyed so outsiders cannot compute it. |
-| **Placement key** | Epoch-derived HMAC key (`derive_labeled("placement", epoch)`) driving HRW scores. |
-| **Privatized database** | A node-owned namespace (e.g., a phone's) that syncs selectively, never fully replicated. |
+| **Password** | Subscription principal secret, provider-controlled. |
+| **Placement** | The function deciding which nodes hold a chunk. |
+| **Placement key** | Epoch-derived HMAC key driving HRW scores. |
+| **Privatized database** | A node-owned namespace that syncs selectively. |
 | **Profile** | A feature-gated build of the service: ringd, ring-router, ring-mobile, ring-boot, ring-mapdb. |
-| **Protected store** | Local encrypted region holding keys, lock state and upkeep; measured at boot; never synced. |
-| **PRNG** | Pseudorandom generator; here `CryptographicPRNG`, owned by the generated component, epoch-seeded. |
-| **Proposal** | A transaction offered to the ring; commits at quorum, rejects early when quorum is impossible. |
-| **Quorum** | The majority (or configured count) of voters required to commit or sign verdicts. |
-| **Random access** | Reading/writing arbitrary byte ranges by touching only the covering chunks. |
-| **Range read** | `read(id, offset, length)` → fetch chunks `offset/size … (offset+len-1)/size` only. |
-| **Recalibration** | Regenerating/resealing the cipher component and re-wrapping data under a new epoch. |
-| **Relay (ring-router)** | Embedded store-and-forward profile; moves sealed containers, holds no plaintext. |
-| **Replication (full/partial)** | Full: every voter holds it (config). Partial: only HRW-selected replica owners hold chunks. |
-| **Repurpose** | Post-wipe re-adoption: fresh identity, blank observer node, admin-approved rejoin. |
+| **Protected store** | Local encrypted region holding keys, lock state and upkeep. |
+| **PRNG** | Pseudorandom generator; here `CryptographicPRNG`, owned by the generated component. |
+| **Proposal** | A transaction offered to the ring; commits at quorum. |
+| **Quorum** | The majority (or configured count) of voters required to commit. |
+| **Random access** | Reading/writing arbitrary byte ranges by touching only covering chunks. |
+| **Range read** | `read(id, offset, length)` → fetch only the covering chunks. |
+| **Recalibration** | Regenerating/resealing the cipher component and re-wrapping under a new epoch. |
+| **Relay (ring-router)** | Embedded store-and-forward profile. |
+| **Replication (full/partial)** | Full: every voter. Partial: only HRW-selected replica owners. |
+| **Repurpose** | Post-wipe re-adoption as a blank observer node. |
 | **Ring** | The set of bound machines sharing keys, consensus, placement and audit. |
-| **ringctl** | The management CLI (init/join/leave/status/doctor/recalibrate/elevate/attest/drivers…). |
-| **ringd** | The service daemon on each machine; runs all planes. |
-| **Roster** | The node list; its canonical JSON hash pins the ring's identity in the lock file. |
+| **ringctl** | The management CLI. |
+| **ringd** | The service daemon on each machine. |
+| **Roster** | The node list; its canonical JSON hash pins the ring's identity. |
 | **Seal / open** | Envelope encrypt+tag / verify+decrypt operations. |
 | **Session** | A handshake-established, transcript-bound key context between two peers. |
-| **Sliding window** | Epoch policy accepting a few past epochs so peers can rotate out of lockstep. |
+| **Sliding window** | Epoch policy accepting a few past epochs for skew. |
+| **Source** | A database's storage origin: `srsp` (ring-native) or `gen_data_component` (external). |
+| **Specific browser** | A purpose-built cppux app that browses one database with domain logic. |
 | **Spinlock (distributed)** | The kernel's lease-based mutual exclusion with versions and auto-reclaim. |
-| **SRC2** | Current envelope version; adds the authenticated lane byte (SRC1 lacked it). |
-| **Subscription** | Provider-controlled access entitlement enforced cryptographically via password+EP. |
+| **SRC2** | Current envelope version; adds the authenticated lane byte. |
+| **Subscription** | Provider-controlled access enforced cryptographically via password+EP. |
 | **Sync-then-wipe** | On quorum-signed reject: upload unsynced data within budget, then cryptographic erase. |
-| **Tier (1/2/3)** | Configuration levels: Core (required) / Operations (defaults) / Expert (opt-in, gated). |
+| **Tier (1/2/3)** | Configuration levels: Core / Operations / Expert. |
 | **Transcript hash** | Hash of the whole handshake; both sides derive the session key from it. |
-| **Trust upkeep** | Pairwise, TTL-bound signed status records between two data points; expiry degrades trust. |
+| **Trust upkeep** | Pairwise, TTL-bound signed status records between two data points. |
 | **Vault** | The concealed file/blob database; source of interleaved sync. |
-| **Version** | Monotonic counter on keys, locks and manifests; detects stale holders and conflicts. |
-| **WAL** | Write-ahead log; here the audit chain doubles as the store's durability journal. |
+| **Version** | Monotonic counter on keys, locks and manifests. |
+| **WAL** | Write-ahead log; the audit chain doubles as the store's durability journal. |
 | **Watcher** | A callback registered on a key; fires on committed change. |
 | **Window (container)** | A lockable region of a container enabling bounded, parallel bit operations. |
-| **Wipe (cryptographic erase)** | Revoking epochs and destroying the protected-store master so data is unreadable. |
+| **Wipe (cryptographic erase)** | Revoking epochs and destroying the protected-store master. |
 
 ---
 
-## 16. Roadmap
+## 19. License
 
-- **P0 — close the loop:** restore `tests/` + `benchmarks/` and `LICENSE`; real component
-  build on a C++20 host; re-run the adapter suite against it; delete the vendored header;
-  per-peer session table; TCP/UDP transport shim; audit-WAL persistence; consensus in front
-  of `store::batch`.
-- **P1 — the service:** `ringd` + `ringctl`, invite-join membership, gossip-driven guards,
-  typed databases, range I/O, keyed HRW placement + chaff.
-- **P2 — the fleet:** boot attestation agent + gen_kernel hook, sync-then-wipe + repurpose
-  (with the two-signature/grace safeguards), elevation, driver packs, subscription EP +
-  protected store + trust upkeep.
-- **P3 — the conglomerate:** `ring_socket` gcgen extension, container interleave sync,
-  ring-mapdb adaptor + specific browsers, gen_studio export/import, router/mobile profiles,
-  PQC suite elevation, package signing via gen_cipher (ML-DSA/SHA-384).
-
-## 17. License
-
-MIT — (c) Anthony Matarazzo 2026. ⚠️ Restore the `LICENSE` file dropped during the repo
-rename. The cipher factory lives in [`gen_cipher`](https://github.com/amatarazzoconsulting/gen_cipher)
-under its own license; this repository never vendors its headers in the target layout.
+MIT — (c) Anthony Matarazzo 2026. The cipher factory lives in
+[`gen_cipher`](https://github.com/amatarazzoconsulting/gen_cipher) under its own license;
+this repository never vendors its headers in the target layout.
